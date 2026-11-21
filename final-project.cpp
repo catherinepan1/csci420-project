@@ -47,14 +47,30 @@ int windowWidth = 1280;
 int windowHeight = 720;
 char windowTitle[512] = "CSCI 420 Final Project";
 
-// Number of vertices in the single triangle (starter code).
-int numVertices;
+// Variables to hold OpenGL handles for a pipeline program, VBO, and VAO
+struct Program {
+  PipelineProgram* pipelineProgram;
+  VBO* vbo;
+  VAO* vao;
+  Program() : pipelineProgram(nullptr), vbo(nullptr), vao(nullptr) {}
+  ~Program() {
+	delete pipelineProgram;
+	delete vbo;
+	delete vao;
+  }
+  void Render() {
+	pipelineProgram->Bind();
+	vao->Bind();
+	glDrawArrays(GL_TRIANGLES, 0, vbo->GetNumVertices());
+  }
 
-// CSCI 420 helper classes.
-OpenGLMatrix matrix;
-PipelineProgram * pipelineProgram = nullptr;
-VBO* vbo = nullptr;
-VAO* vao = nullptr;
+};
+Program cloudProgram;
+Program rainbowProgram;
+bool showingCloud = true; // true: show cloud, false: show rainbow
+
+// For transformations - may remove later if unused
+OpenGLMatrix matrix; 
 
 // Write a screenshot to the specified filename.
 void saveScreenshot(const char * filename)
@@ -214,7 +230,7 @@ void keyboardFunc(unsigned char key, int x, int y)
     break;
 
     case ' ':
-      cout << "You pressed the spacebar." << endl;
+	  showingCloud = !showingCloud; // toggle between cloud and rainbow
     break;
 
     case 'x':
@@ -259,13 +275,42 @@ void displayFunc()
   //pipelineProgram->SetUniformVariableMatrix4fv("modelViewMatrix", GL_FALSE, modelViewMatrix);
   //pipelineProgram->SetUniformVariableMatrix4fv("projectionMatrix", GL_FALSE, projectionMatrix);
 
-  // Render the triangle
-  pipelineProgram->Bind();
-  vao->Bind();
-  glDrawArrays(GL_TRIANGLES, 0, vbo->GetNumVertices());
+  // Get current program
+  Program* program = showingCloud ? &cloudProgram : &rainbowProgram;
+
+  // Pass resolution in (for fragment shader)
+  int resolution[] = { windowWidth, windowHeight };
+  program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
+
+  // Render everything
+  program->Render();
 
   // Swap the double-buffers.
   glutSwapBuffers();
+}
+
+void initProgram(const char* vertexShader, const char* fragmentShader, Program& p)
+{
+  p.pipelineProgram = new PipelineProgram();
+  if (p.pipelineProgram->BuildShadersFromFiles(shaderBasePath, vertexShader, fragmentShader) != 0)
+  {
+	cout << "Failed to build the pipeline program." << endl;
+	throw 1;
+  }
+  cout << "Successfully built the pipeline program." << endl;
+  p.pipelineProgram->Bind();
+
+  // Create a single triangle that will cover the screen (coordinates (-1, -1) to (1, 1))
+  float positions[] = {
+	-1.0f, -1.0f, 0.0f,
+	-1.0f, 3.0f, 0.0f,
+	3.0f, -1.0f, 0.0f
+  };
+  p.vbo = new VBO(3, 3, positions, GL_STATIC_DRAW);
+
+  // Create VAO and bind
+  p.vao = new VAO();
+  p.vao->ConnectPipelineProgramAndVBOAndShaderVariable(p.pipelineProgram, p.vbo, "position");
 }
 
 void initScene(int argc, char *argv[])
@@ -276,27 +321,9 @@ void initScene(int argc, char *argv[])
   // Enable z-buffering (i.e., hidden surface removal using the z-buffer algorithm).
   glEnable(GL_DEPTH_TEST);
 
-  // Create a pipeline program and load its shaders
-  pipelineProgram = new PipelineProgram();
-  if (pipelineProgram->BuildShadersFromFiles(shaderBasePath, "vertexShader.glsl", "fragmentShader.glsl") != 0)
-  {
-    cout << "Failed to build the pipeline program." << endl;
-    throw 1;
-  } 
-  cout << "Successfully built the pipeline program." << endl;
-  pipelineProgram->Bind();
-  
-  // Create a single triangle that will cover the screen (coordinates (-1, -1) to (1, 1))
-  float positions[] = {
-    -1.0f, -1.0f, 0.0f, 
-    -1.0f, 3.0f, 0.0f,
-	3.0f, -1.0f, 0.0f
-  };
-  vbo = new VBO(3, 3, positions, GL_STATIC_DRAW);
-
-  // Create VAO and bind
-  vao = new VAO();
-  vao->ConnectPipelineProgramAndVBOAndShaderVariable(pipelineProgram, vbo, "position");
+  // Create the two programs
+  initProgram("cloudVertexShader.glsl", "cloudFragmentShader.glsl", cloudProgram);
+  initProgram("rainbowVertexShader.glsl", "rainbowFragmentShader.glsl", rainbowProgram);
 
   // Check for any OpenGL errors.
   std::cout << "GL error status is: " << glGetError() << std::endl;

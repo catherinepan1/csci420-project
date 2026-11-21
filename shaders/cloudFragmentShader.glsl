@@ -1,11 +1,12 @@
 #version 150
 
-in vec4 col;
 out vec4 c;
+
+uniform ivec2 resolution;
 
 void main()
 {
   // compute the final pixel color
-  c = col;
+  c = vec4(0.0f, 0.0f, 1.0f, 1.0f); // blue
 }
 
