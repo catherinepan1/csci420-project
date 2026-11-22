@@ -69,6 +69,8 @@ Program cloudProgram;
 Program rainbowProgram;
 bool showingCloud = true; // true: show cloud, false: show rainbow
 
+float g = 0.0f;
+
 // For transformations - may remove later if unused
 OpenGLMatrix matrix; 
 
@@ -237,6 +239,17 @@ void keyboardFunc(unsigned char key, int x, int y)
       // Take a screenshot.
       saveScreenshot("screenshot.jpg");
     break;
+
+    case '+':
+      g += 0.05f;
+      g = min(g, 1.0f);
+	  cout << "g = " << g << endl;
+    break;
+	case '-':
+	  g -= 0.05f;
+      g = max(g, -1.0f);
+      cout << "g = " << g << endl;
+	 break;
   }
 }
 
@@ -281,6 +294,12 @@ void displayFunc()
   // Pass resolution in (for fragment shader)
   int resolution[] = { windowWidth, windowHeight };
   program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
+  
+  if (showingCloud) {
+	program->pipelineProgram->SetUniformVariablef("g", g); // Henyey-Greenstein parameter for clouds
+	float light_dir[] = { float(mousePos[0]) / float(windowWidth) - 0.5f, -float(mousePos[1]) / float(windowHeight) + 0.5f, 1.0f }; // Direction of the light source
+    program->pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
+  }
 
   // Render everything
   program->Render();
