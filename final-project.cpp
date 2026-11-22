@@ -69,7 +69,7 @@ Program cloudProgram;
 Program rainbowProgram;
 bool showingCloud = true; // true: show cloud, false: show rainbow
 
-float g = 0.0f;
+float g = 0.7f;
 
 // For transformations - may remove later if unused
 OpenGLMatrix matrix; 
