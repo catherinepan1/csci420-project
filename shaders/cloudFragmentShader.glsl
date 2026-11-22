@@ -5,10 +5,12 @@ out vec4 c;
 uniform ivec2 resolution;
 uniform vec3 light_direction;
 uniform float g;
+uniform sampler3D cloud_texture;
 
 // Program controls and constants
 const int NUM_RAY_STEPS = 50;
 const int NUM_LIGHT_STEPS = 20;
+const float DROP_THRESHOLD = 1e-3;
 
 // Cloud material coefficients
 const float absorption_coefficient = 0.05f;
@@ -18,7 +20,7 @@ const float extinction_coefficient = absorption_coefficient + scattering_coeffic
 // Light + background properties
 const vec3 background_color_1 = vec3(0.506, 0.761, 0.89);
 const vec3 background_color_2 = vec3(0.41, 0.69, 0.98);
-const vec3 light_color = vec3(1.0, 1.0, 1.0); // Color of the light source
+const vec3 light_color = vec3(0.92, 0.84, 0.60); // Color of the light source
 vec3 light_dir = normalize(light_direction); // Direction of the light source
 
 // Math constants
@@ -141,13 +143,25 @@ float henyey_greenstein(float cos_theta, float g) {
   return (1.0f / (4.0f * PI)) * (numerator / denominator);
 }
 
+// Returns the density of the volume at the given position
 float get_density(vec3 pos) {
-  // Compute the density of the volume at the given position
-  // Placeholder - I'm just rendering a constant density cube
-  if(in_box(pos, b)) {
-	return 1.0f;
+  // Skip anything that's not in the box
+  if(!in_box(pos, b)) {
+	return 0.0f;
   }
-  return 0.0f;
+
+  // Map the position from 0 - 1 in terms of the box
+  vec3 tex_coord = (pos - b.min) / (b.max - b.min);
+  vec4 texture_sample = texture(cloud_texture, tex_coord);
+
+  // Return only the red component since this is what was mapped (grayscale
+  // texture representing density); g = b = 0, and a = 1 according to 
+  // https://registry.khronos.org/OpenGL-Refpages/gl4/html/glTexImage3D.xhtml
+  return texture_sample.r;
+  // if(length(pos) < 0.7) {
+	 // return 1.0f;
+  // }
+  // return 0.0f;
 }
 
 // Vertical gradient to mimic sky - from 0 to 1 (bottom to top)
@@ -225,7 +239,7 @@ vec3 march_camera_ray(Ray ray, vec3 background_color) {
 	}
 
 	// Stop early if transparency is too low
-	if (transparency < 1e-4) {
+	if (transparency < DROP_THRESHOLD) {
 	  break;
 	}
   }
