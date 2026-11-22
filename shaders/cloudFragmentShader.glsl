@@ -16,7 +16,8 @@ const float scattering_coefficient = 0.3f;
 const float extinction_coefficient = absorption_coefficient + scattering_coefficient;
 
 // Light + background properties
-const vec3 background_color = vec3(0.506, 0.761, 0.89); // Background color 
+const vec3 background_color_1 = vec3(0.506, 0.761, 0.89);
+const vec3 background_color_2 = vec3(0.41, 0.69, 0.98);
 const vec3 light_color = vec3(1.0, 1.0, 1.0); // Color of the light source
 vec3 light_dir = normalize(light_direction); // Direction of the light source
 
@@ -28,7 +29,7 @@ const float EPSILON = 1e-5f;
 const float INF = 1.0f/0.0f;
 
 ////////////////////////////
-// Basic primitives (box, ray)
+// Basic primitives
 ///////////////////////////
 
 struct Ray {
@@ -40,6 +41,26 @@ struct Box {
   vec3 min;
   vec3 max;
 };
+
+struct Camera {
+  vec3 pos;
+  vec3 up;
+  vec3 forward;
+  float near;
+  float img_height;
+};
+
+////////////////////////////
+// Scene objects
+///////////////////////////
+
+// Situated in positive z, looking towards negative z
+Camera cam = Camera(
+  vec3(0.0f, 0.0f, 5.0f),
+  vec3(0.0f, 1.0f, 0.0f),
+  vec3(0.0f, 0.0f, -1.0f),
+  2.0f, 1.0f
+);
 
 // Set bounding box that we're rendering for now
 const float sz = 0.7f;
@@ -129,6 +150,12 @@ float get_density(vec3 pos) {
   return 0.0f;
 }
 
+// Vertical gradient to mimic sky - from 0 to 1 (bottom to top)
+// we move from lighter (background 1) -> darker (background 2)
+vec3 get_background_color(float t) {
+  return background_color_1 * (1.0f - t) + t * background_color_2;
+}
+
 ///////////////////////////
 // Marching functions
 ///////////////////////////
@@ -156,7 +183,7 @@ float march_light_ray(Ray ray) {
 }
 
 // March the camera ray through the volume and return the final color
-vec3 march_camera_ray(Ray ray) {
+vec3 march_camera_ray(Ray ray, vec3 background_color) {
   // Start with full transparency; will be attenuated as we march through the volume
   float transparency = 1.0;
 
@@ -209,19 +236,24 @@ vec3 march_camera_ray(Ray ray) {
 
 void main()
 {
-  // Get pixel position where y goes from -1 to 1, and x goes from -aspect to aspect
-  // Note according to https://stackoverflow.com/questions/14739337/opengl-pixel-coordinate,
-  // the fragment coordinates are already at the center of each pixel
+  // Compute 3D pixel position according to gl_FragCoord
+  // Note according to https://registry.khronos.org/OpenGL-Refpages/gl4/html/gl_FragCoord.xhtml,
+  // the fragment coordinates are already at the center of each pixel, and (0,0) defaults to
+  // the bottom left pixel
   vec2 uv = gl_FragCoord.xy / resolution.xy;
-  uv -= vec2(0.5f, 0.5f);
-  uv *= 2.0f * vec2(float(resolution.x) / float(resolution.y), 1.0f);
+  vec3 img_center = cam.pos + cam.forward * cam.near;
+  vec3 right = cross(cam.forward, cam.up);
+  float pixel_size = cam.img_height / resolution.y;
+  vec3 pixel = (
+	img_center +
+	(uv.x - 0.5f) * resolution.x * pixel_size * right -
+	(uv.y - 0.5f) * resolution.y * pixel_size * cam.up
+  );
 
   // Compute the ray direction from the camera position to the pixel position
-  vec3 camera_pos = vec3(0.0f, 0.0f, -5.0f);
-  float near = -1.0f;
-  vec3 camera_ray_dir = normalize(vec3(uv, near) - camera_pos);
-  Ray camera_ray = Ray(camera_pos, camera_ray_dir);
-
-  // compute the final pixel color
-  c = vec4(march_camera_ray(camera_ray), 1.0);
+  // and get color
+  vec3 background_color = get_background_color(gl_FragCoord.y / resolution.y);
+  Ray camera_ray = Ray(cam.pos, normalize(pixel - cam.pos));
+  vec3 col = march_camera_ray(camera_ray, background_color);
+  c = vec4(col, 1.0);
 }

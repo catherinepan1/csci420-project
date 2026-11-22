@@ -297,7 +297,11 @@ void displayFunc()
   
   if (showingCloud) {
 	program->pipelineProgram->SetUniformVariablef("g", g); // Henyey-Greenstein parameter for clouds
-	float light_dir[] = { float(mousePos[0]) / float(windowWidth) - 0.5f, -float(mousePos[1]) / float(windowHeight) + 0.5f, 1.0f }; // Direction of the light source
+	float light_dir[] = { 
+      float(mousePos[0]) / float(windowWidth) - 0.5f, 
+      float(mousePos[1]) / float(windowHeight) - 0.5f, 
+      -1.0f 
+    }; // Direction of the light
     program->pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
   }
 
