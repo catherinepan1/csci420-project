@@ -7,8 +7,10 @@
 #include "vao.h"
 
 #include <iostream>
+#include <sstream>
 #include <fstream>
 #include <cstring>
+#include <vector>
 
 #if defined(WIN32) || defined(_WIN32)
   #ifdef _DEBUG
@@ -88,7 +90,8 @@ unsigned int cur_texture_slot = 0;
 
 // Cloud program specific state
 float g = 0.78f;
-Texture cloudTexture;
+std::vector<Texture> cloudTextures;
+int* cloudTextureSlots = nullptr;
 
 // For transformations - may remove later if unused
 OpenGLMatrix matrix; 
@@ -346,6 +349,27 @@ void initTexture3D(const char* texturePath, unsigned int width, unsigned int hei
   delete pixels;
 }
 
+// Reads in a texture file (each line is <texture> <width> <height> <depth> in that order)
+// and initializes all textures, adding them to the given array of textures
+void parseTextureFile(const char* textureFile, std::vector<Texture>& textures) {
+  std::ifstream f(textureFile);
+  std::stringstream line_ss;
+  std::string line;
+  while (std::getline(f, line)) {
+    // Retrieve relevant info from the line
+    line_ss.str(line);
+    line_ss.clear();
+    std::string fileName;
+    int width, height, depth;
+    line_ss >> fileName >> width >> height >> depth;
+
+    // Initialize the texture and add it to the array
+    Texture t;
+    initTexture3D(fileName.data(), width, height, depth, t);
+    textures.emplace_back(t);
+  } 
+}
+
 /////////////////////////////////////////
 // Main rendering functions
 /////////////////////////////////////////
@@ -394,8 +418,8 @@ void displayFunc()
   
   // Pass in extra information for the cloud program
   if (showingCloud) {
-    // Load volume texture (passing in the slot that it's bound to)
-    program->pipelineProgram->SetUniformVariablei("cloud_texture", cloudTexture.slot);
+    // Load volume textures (passing in the slots that they're bound to)
+    program->pipelineProgram->SetUniformVariable1iv("cloud_textures", cloudTextures.size(), cloudTextureSlots);
 
     // Pass in additional parameters (e.g. Henyey-Greenstein parameter for clouds)
 	program->pipelineProgram->SetUniformVariablef("g", g);
@@ -446,8 +470,12 @@ void initScene(int argc, char *argv[])
   // Enable z-buffering (i.e., hidden surface removal using the z-buffer algorithm).
   glEnable(GL_DEPTH_TEST);
 
-  // Initialize the cloud texture
-  initTexture3D(argv[1], std::stoi(argv[2]), std::stoi(argv[3]), std::stoi(argv[4]), cloudTexture);
+  // Initialize the cloud textures and construct array of slots to use when rendering
+  parseTextureFile(argv[1], cloudTextures);
+  cloudTextureSlots = new int[cloudTextures.size()];
+  for (size_t i = 0; i < cloudTextures.size(); i++) {
+    cloudTextureSlots[i] = cloudTextures[i].slot;
+  }
 
   // Create the two programs
   initProgram("cloudVertexShader.glsl", "cloudFragmentShader.glsl", cloudProgram);
@@ -460,9 +488,9 @@ void initScene(int argc, char *argv[])
 int main(int argc, char *argv[])
 {
   // Argument check
-  if (argc < 5) {
+  if (argc < 2) {
     std::cout << "Not enough arguments; usage:\n";
-    std::cout << "./final-project <texture-path> <texture-width> <texture-height> <texture-depth>\n";
+    std::cout << "./final-project <texture-file-path>\n";
     exit(1);
   }
 
@@ -523,5 +551,10 @@ int main(int argc, char *argv[])
 
   // Sink forever into the GLUT loop.
   glutMainLoop();
+
+  // Technically would need to deallocate the cloud textures once done
+  if (cloudTextureSlots) {
+    delete [] cloudTextureSlots;
+  }
 }
 

@@ -5,7 +5,7 @@ out vec4 c;
 uniform ivec2 resolution;
 uniform vec3 light_direction;
 uniform float g;
-uniform sampler3D cloud_texture;
+uniform sampler3D cloud_textures[2];
 
 // Program controls and constants
 const int NUM_RAY_STEPS = 50;
@@ -42,13 +42,15 @@ struct Ray {
 struct Box {
   vec3 min;
   vec3 max;
+  int texture_index;
 };
 
-Box create_box(vec3 pos, float w, float h, float d) {
+Box create_box(vec3 pos, float w, float h, float d, int texture_index) {
   vec3 half_extents = 0.5f * vec3(w, h, d);
   return Box(
 	pos - half_extents, 
-	pos + half_extents
+	pos + half_extents,
+	texture_index
   );
 }
 
@@ -82,8 +84,8 @@ Camera cam = Camera(
 const float sz = 0.7f;
 const int NUM_BOXES = 2;
 Box boxes[NUM_BOXES] = Box[NUM_BOXES](
-  create_box(vec3(0.0f, 0.0f, 0.0f), sz * 2.0f, sz * 2.0f, sz * 2.0f),
-  create_box(vec3(0.0, sz, 0.0f), sz, sz, sz)
+  create_box(vec3(0.0f, 0.0f, 0.0f), sz * 2.0f, sz * 2.0f, sz * 2.0f, 0),
+  create_box(vec3(0.0, sz, 0.0f), sz, sz, sz, 1)
 );
 
 ///////////////////////////
@@ -203,7 +205,7 @@ float get_density(vec3 pos, Box b) {
 
   // Map the position from 0 - 1 in terms of the box
   vec3 tex_coord = (pos - b.min) / (b.max - b.min);
-  vec4 texture_sample = texture(cloud_texture, tex_coord);
+  vec4 texture_sample = texture(cloud_textures[b.texture_index], tex_coord);
 
   // Return only the red component since this is what was mapped (grayscale
   // texture representing density); g = b = 0, and a = 1 according to 
@@ -325,31 +327,6 @@ vec3 march_camera_ray_all(Ray ray, vec3 background_color) {
 
   // Otherwise, get the result of marching and combine with the background color
   return march_camera_ray(ray, t_range[0], t_range[1], background_color);
-
-  // Keep marching through boxes as long as there are more boxes to march through
-  // Keep track of the accumulated light and current transmittance - assumes the boxes
-  // are nonoverlapping (alternative is to get min/max t of any boxes along the ray, then
-  // trace from min to max, with a global density - light rays don't need to be updated
-  // since they're already just essentially accumulating over all boxes)
-//  int min_index = -1;
-//  vec3 result = vec3(0.0f, 0.0f, 0.0f);
-//  float transmittance = 1.0f;
-//  while(min_index != -1 && transmittance > DROP_THRESHOLD) {
-//	vec2 light_amt = march_camera_ray(
-//	  ray, 
-//	  intersections[min_index].box, 
-//	  intersections[min_index].start_t,
-//	  intersections[min_index].end_t,
-//	  transmittance
-//	);
-//	result += light_color * light_amt[0];
-//	transmittance *= light_amt[1];
-//	// Get new intersection with any remaining boxes
-//	min_t = intersections[min_index].end_t + EPSILON;
-//	min_index = get_min_intersection(intersections, min_t);
-//  }
-//
-//  return background_color * transmittance + result;
 }
 
 void main()
