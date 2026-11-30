@@ -87,7 +87,7 @@ struct Texture {
 unsigned int cur_texture_slot = 0;
 
 // Cloud program specific state
-float g = 0.7f;
+float g = 0.78f;
 Texture cloudTexture;
 
 // For transformations - may remove later if unused
@@ -401,7 +401,7 @@ void displayFunc()
 	program->pipelineProgram->SetUniformVariablef("g", g);
 	float light_dir[] = { 
       float(mousePos[0]) / float(windowWidth) - 0.5f, 
-      float(mousePos[1]) / float(windowHeight) - 0.5f, 
+      -float(mousePos[1]) / float(windowHeight) + 0.5f, 
       -1.0f 
     };
     program->pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
