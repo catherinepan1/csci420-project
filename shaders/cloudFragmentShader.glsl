@@ -5,16 +5,18 @@ out vec4 c;
 uniform ivec2 resolution;
 uniform vec3 light_direction;
 uniform float g;
-uniform sampler3D cloud_textures[2];
+uniform sampler3D cloud_textures[3];
 
 // Program controls and constants
-const int NUM_RAY_STEPS = 50;
-const int NUM_LIGHT_STEPS = 20;
+// Note: previously had variable step size, but led to visible box edges 
+// with multiple clouds due to different numbers of samples
 const float DROP_THRESHOLD = 1e-3;
+const float STEP_SIZE = 5e-2;
+const float LIGHT_STEP_SIZE = 1e-1;
 
 // Cloud material coefficients
-const float absorption_coefficient = 0.05f;
-const float scattering_coefficient = 0.3f;
+const float absorption_coefficient = 5e-3;
+const float scattering_coefficient = 4e-1;
 const float extinction_coefficient = absorption_coefficient + scattering_coefficient;
 
 // Light + background properties
@@ -81,11 +83,13 @@ Camera cam = Camera(
 );
 
 // Set bounding box that we're rendering for now
-const float sz = 0.7f;
-const int NUM_BOXES = 2;
+const float sz = 1.0f;
+const int NUM_BOXES = 4;
 Box boxes[NUM_BOXES] = Box[NUM_BOXES](
-  create_box(vec3(0.0f, 0.0f, 0.0f), sz * 2.0f, sz * 2.0f, sz * 2.0f, 0),
-  create_box(vec3(0.0, sz, 0.0f), sz, sz, sz, 1)
+  create_box(vec3(0.0f, -sz * 0.1f, -sz * 0.1f), sz * 2.75f, sz * 2.0f, sz * 2.0f, 0),
+  create_box(vec3(-sz * 2.25f, sz * 0.25f, -sz * 2.0f), sz * 2.5f, sz * 1.6f, sz * 1.75f, 1),
+  create_box(vec3(sz * 1.75f, -sz * 0.75f, -sz * 1.5f), sz * 2.25f, sz * 1.5f, sz * 1.75f, 2),
+  create_box(vec3(sz * 0.6f, sz * 0.7f, -sz * 0.5f), sz * 1.25f, sz, sz, 1)
 );
 
 ///////////////////////////
@@ -246,16 +250,16 @@ float march_light_ray(Ray ray, Box b) {
   if(end_t - start_t < EPSILON) {
 	return 0.0f;
   }
-  float step_size = end_t / float(NUM_LIGHT_STEPS);
 
-  // March ray for set number of steps towards the light
-  for(int i = 0; i < NUM_LIGHT_STEPS; i++) {
-	float t = float(i) * step_size;
+  // March ray towards the light until we exit
+  float t = start_t;
+  while(t < end_t) {
 	vec3 pos = ray.origin + ray.dir * t;
 	float density = get_density(pos, b);
 	if(density > 0.0f) {
 	  accumulated_density += density;
 	}
+	t += LIGHT_STEP_SIZE;
   }
   return accumulated_density;
 }
@@ -279,34 +283,36 @@ vec3 march_camera_ray(Ray ray, float start_t, float end_t, vec3 background_color
   vec3 result = vec3(0.0f);
 
   // March through the volume
-  float step_size = (end_t - start_t) / float(NUM_RAY_STEPS);
-  for(int i = 0; i < NUM_RAY_STEPS; i++) {
-	float t = start_t + float(i) * step_size;
+  float t = start_t;
+  while(t < end_t){
 	vec3 pos = ray.origin + ray.dir * t;
 	float density = get_density(pos);
 
 	// If the point is visible, compute the color contribution
 	if(density > 0.0) {
 	  // Update attenuation of light as it travels through the volume to us along the camera ray
-	  float sample_attenuation = beers(step_size, density, extinction_coefficient);
+	  float sample_attenuation = beers(STEP_SIZE, density, extinction_coefficient);
 	  transparency *= sample_attenuation;
 
 	  // Raymarch towards light to compute light contribution
 	  float light_density = march_all_light_rays(Ray(pos, light_dir));
-	  float light_attenuation = beers(light_density, step_size, extinction_coefficient);
+	  float light_attenuation = beers(light_density, STEP_SIZE, extinction_coefficient);
 
 	  // Get probability of scattering towards camera (phase function + scattering coefficient)
 	  float cos_theta = dot(ray.dir, light_dir);
 	  float scattering_prob = henyey_greenstein(cos_theta, g) * scattering_coefficient;
 
 	  // Add sample to the result
-	  result += light_color * light_attenuation * scattering_prob * transparency * step_size * density;
+	  result += light_color * light_attenuation * scattering_prob * transparency * STEP_SIZE * density;
 	}
 
 	// Stop early if transparency is too low
 	if (transparency < DROP_THRESHOLD) {
 	  break;
 	}
+
+	// Otherwise, increment t 
+	t += STEP_SIZE;
   }
 
   // Return result color combined with background color 

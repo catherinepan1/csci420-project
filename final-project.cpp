@@ -89,7 +89,7 @@ struct Texture {
 unsigned int cur_texture_slot = 0;
 
 // Cloud program specific state
-float g = 0.78f;
+float g = 0.80f;
 std::vector<Texture> cloudTextures;
 int* cloudTextureSlots = nullptr;
 

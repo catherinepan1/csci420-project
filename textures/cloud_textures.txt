@@ -1,2 +1,3 @@
 ./textures/cloud_128x128x128.raw 128 128 128
-./textures/test_texture 128 128 128
+./textures/cloud_2_128x128x128.raw 128 128 128
+./textures/cloud_3_128x128x128.raw 128 128 128
