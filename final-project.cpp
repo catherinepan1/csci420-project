@@ -75,9 +75,9 @@ struct Program {
 	glDrawArrays(GL_TRIANGLES, 0, vbo->GetNumVertices());
   }
 };
-Program cloudProgram;
-Program rainbowProgram;
-bool showingCloud = true; // true: show cloud, false: show rainbow
+const int NUM_PROGRAMS = 3;
+Program programs[NUM_PROGRAMS]; // 0: cloud, 1: rainbow, 2: aurora
+int programIndex = 0;
 
 // Texture-related information; maintain a global counter to ensure
 // different counters are bound to different slots
@@ -92,6 +92,12 @@ unsigned int cur_texture_slot = 0;
 float g = 0.80f;
 std::vector<Texture> cloudTextures;
 int* cloudTextureSlots = nullptr;
+
+// Aurora parameters (angles in degrees; converted to radians when uploaded)
+float cameraFovY = 70.0f; // vertical field of view
+float cameraPitch = 20.0f; // how far the camera looks up; up/down arrow keys change it
+float cameraYaw = 0.0f; // how far the camera turns left; left/right arrow keys change it
+float auroraExposure = 0.8f; // overall brightness; '+' and '-' change it
 
 // For transformations - may remove later if unused
 OpenGLMatrix matrix; 
@@ -258,7 +264,7 @@ void keyboardFunc(unsigned char key, int x, int y)
     break;
 
     case ' ':
-	  showingCloud = !showingCloud; // toggle between cloud and rainbow
+      programIndex = (programIndex + 1) % NUM_PROGRAMS; // toggle between programs
     break;
 
     case 'x':
@@ -267,15 +273,52 @@ void keyboardFunc(unsigned char key, int x, int y)
     break;
 
     case '+':
-      g += 0.05f;
-      g = min(g, 1.0f);
-	  cout << "g = " << g << endl;
+    case '=':
+      if (programIndex == 2) {
+        auroraExposure *= 1.25f;
+        cout << "Exposure: " << auroraExposure << endl;
+      }
+      else if (programIndex == 0) {
+        g += 0.05f;
+        g = min(g, 1.0f);
+        cout << "g = " << g << endl;
+      }
     break;
-	case '-':
-	  g -= 0.05f;
-      g = max(g, -1.0f);
-      cout << "g = " << g << endl;
-	 break;
+
+    case '-':
+      if (programIndex == 2) {
+        auroraExposure /= 1.25f;
+        cout << "Exposure: " << auroraExposure << endl;
+      }
+      else if (programIndex == 0) {
+        g -= 0.05f;
+        g = max(g, -1.0f);
+        cout << "g = " << g << endl;
+      }
+    break;
+  }
+}
+
+void specialKeyFunc(int key, int x, int y)
+{
+  // Arrow keys turn the camera.
+  switch (key)
+  {
+  case GLUT_KEY_UP:
+    cameraPitch = fminf(cameraPitch + 2.0f, 85.0f);
+    break;
+
+  case GLUT_KEY_DOWN:
+    cameraPitch = fmaxf(cameraPitch - 2.0f, -20.0f);
+    break;
+
+  case GLUT_KEY_LEFT:
+    cameraYaw += 3.0f;
+    break;
+
+  case GLUT_KEY_RIGHT:
+    cameraYaw -= 3.0f;
+    break;
   }
 }
 
@@ -374,6 +417,30 @@ void parseTextureFile(const char* textureFile, std::vector<Texture>& textures) {
 // Main rendering functions
 /////////////////////////////////////////
 
+// Upload the shader's uniforms. The program must be bound first,
+// because glUniform* always writes to the currently bound program.
+void setAuroraUniforms(Program& auroraProgram)
+{
+  const float degreesToRadians = 3.14159265f / 180.0f;
+
+  // Camera orientation: turn around the vertical axis (yaw), then tilt up
+  // around the camera's own x-axis (pitch). The shader rotates each
+  // fragment's view ray with this matrix.
+  matrix.SetMatrixMode(OpenGLMatrix::ModelView);
+  matrix.LoadIdentity();
+  matrix.Rotate(cameraYaw, 0.0f, 1.0f, 0.0f);
+  matrix.Rotate(cameraPitch, 1.0f, 0.0f, 0.0f);
+  float cameraRotation[16];
+  matrix.GetMatrix(cameraRotation);
+  auroraProgram.pipelineProgram->SetUniformVariableMatrix4fv("cameraRotation", GL_FALSE, cameraRotation);
+
+  auroraProgram.pipelineProgram->SetUniformVariablef("fovY", cameraFovY * degreesToRadians);
+  // Ask GLUT for the current size, so the aspect ratio stays right after a resize.
+  float aspect = 1.0f * glutGet(GLUT_WINDOW_WIDTH) / glutGet(GLUT_WINDOW_HEIGHT);
+  auroraProgram.pipelineProgram->SetUniformVariablef("aspect", aspect);
+  auroraProgram.pipelineProgram->SetUniformVariablef("exposure", auroraExposure);
+}
+
 void displayFunc()
 {
   // This function performs the actual rendering.
@@ -381,46 +448,19 @@ void displayFunc()
   // First, clear the screen.
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-  //// Set up the camera position, focus point, and the up vector.
-  //matrix.SetMatrixMode(OpenGLMatrix::ModelView);
-  //matrix.LoadIdentity();
-  //matrix.LookAt(0.0, 0.0, 5.0,
-  //              0.0, 0.0, 0.0,
-  //              0.0, 1.0, 0.0);
-
-  //// In here, you can do additional modeling on the object, such as performing translations, rotations and scales.
-  //// ...
-
-  //// Read the current modelview and projection matrices from our helper class.
-  //// The matrices are only read here; nothing is actually communicated to OpenGL yet.
-  //float modelViewMatrix[16];
-  //matrix.SetMatrixMode(OpenGLMatrix::ModelView);
-  //matrix.GetMatrix(modelViewMatrix);
-
-  //float projectionMatrix[16];
-  //matrix.SetMatrixMode(OpenGLMatrix::Projection);
-  //matrix.GetMatrix(projectionMatrix);
-
-  //// Upload the modelview and projection matrices to the GPU. Note that these are "uniform" variables.
-  //// Important: these matrices must be uploaded to *all* pipeline programs used.
-  //// In hw1, there is only one pipeline program, but in hw2 there will be several of them.
-  //// In such a case, you must separately upload to *each* pipeline program.
-  //// Important: do not make a typo in the variable name below; otherwise, the program will malfunction.
-  //pipelineProgram->SetUniformVariableMatrix4fv("modelViewMatrix", GL_FALSE, modelViewMatrix);
-  //pipelineProgram->SetUniformVariableMatrix4fv("projectionMatrix", GL_FALSE, projectionMatrix);
-
-  // Choose either the cloud shader or rainbow shader.
-  Program* program = showingCloud ? &cloudProgram : &rainbowProgram;
+  // Choose the correct program to render
+  Program* program = &programs[programIndex];
 
   // The shader must be active before setting its uniforms.
   program->pipelineProgram->Bind();
   
-  // Pass resolution in (for fragment shader)
-  int resolution[] = { windowWidth, windowHeight };
-  program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
-  
   // Pass in extra information for the cloud program
-  if (showingCloud) {
+  if (programIndex == 0)
+  {
+    // Pass resolution in (for fragment shader)
+    int resolution[] = { windowWidth, windowHeight };
+    program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
+
     // Load volume textures (passing in the slots that they're bound to)
     program->pipelineProgram->SetUniformVariable1iv("cloud_textures", cloudTextures.size(), cloudTextureSlots);
 
@@ -435,12 +475,18 @@ void displayFunc()
   }
 
   // Send the window resolution to the rainbow shader.
-  if (!showingCloud)
+  else if (programIndex == 1)
   {
       GLint resolutionLocation =
           program->pipelineProgram->GetUniformVariableHandle("resolution");
 
       glUniform2i(resolutionLocation, windowWidth, windowHeight);
+  }
+
+  // Render aurora
+  else if (programIndex == 2)
+  {
+	setAuroraUniforms(*program);
   }
 
   // Render everything.
@@ -489,9 +535,10 @@ void initScene(int argc, char *argv[])
     cloudTextureSlots[i] = cloudTextures[i].slot;
   }
 
-  // Create the two programs
-  initProgram("cloudVertexShader.glsl", "cloudFragmentShader.glsl", cloudProgram);
-  initProgram("rainbowVertexShader.glsl", "rainbowFragmentShader.glsl", rainbowProgram);
+  // Create the three programs
+  initProgram("cloudVertexShader.glsl", "cloudFragmentShader.glsl", programs[0]);
+  initProgram("rainbowVertexShader.glsl", "rainbowFragmentShader.glsl", programs[1]);
+  initProgram("auroraVertexShader.glsl", "auroraFragmentShader.glsl", programs[2]);
 
   // Check for any OpenGL errors.
   std::cout << "GL error status is: " << glGetError() << std::endl;
@@ -544,6 +591,8 @@ int main(int argc, char *argv[])
   glutReshapeFunc(reshapeFunc);
   // callback for pressing the keys on the keyboard
   glutKeyboardFunc(keyboardFunc);
+  // callback for the arrow keys (they are "special" keys in GLUT)
+  glutSpecialFunc(specialKeyFunc);
 
   // init glew
   #ifdef __APPLE__
