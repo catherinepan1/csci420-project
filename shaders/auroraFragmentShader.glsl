@@ -1,18 +1,34 @@
 #version 150
 
-in vec2 ndc; 
+// Aurora borealis in one full-screen pass.
+// Inspired by Toni Sagrista's "Rendering aurorae and nebulae" (2024), but
+
+// thin vertical sheet standing on a wavy closed track around the viewer, given
+// in polar form: distance D(phi) for each compass direction phi. For a pixel
+// looking in direction phi at elevation angle e, the view ray hits that sheet
+// at exactly one altitude:
+//     h = D(phi) * tan(e)
+// so we can evaluate each curtain directly at that one point, with no
+// marching loop. The brightness then depends on:
+//   - the altitude h (how bright and what color the aurora glows up there),
+//   - streaks and patches along the curtain (noise in phi),
+//   - how much of the sheet the ray passes through: a ray that grazes a fold
+//     edge-on travels through much more glowing gas, which is why real
+//     aurora folds have bright vertical edges.
+// Units are kilometers. The ground is flat (fine for a view from one spot).
+
+in vec2 ndc; // this fragment's screen position, -1..1 in x and y
 
 out vec4 c;
 
 uniform float fovY;          // vertical field of view, in radians
 uniform float aspect;        // window width / height
 uniform mat4 cameraRotation; // camera space -> world space (rotation only)
-uniform float time;          // seconds, drives the animation
+const float SEED = 40.0;
 uniform float exposure;      // overall aurora brightness
 
-const float AURORA_BOTTOM = 90.0;  // km: no aurora below this
-const float AURORA_TOP    = 320.0; // km: nor above this
-const int   NUM_LAYERS    = 80;    // altitude slices sampled per pixel
+const int   NUM_CURTAINS = 4;
+const float PI = 3.14159265;
 
 // ---------------------------------------------------------------- noise
 // Cheap pseudo-random number in [0, 1) from a 2D point.
@@ -46,66 +62,81 @@ float fbm(vec2 p)
   return sum / 0.875;
 }
 
-// ------------------------------------------------------------ footprint
-const float FOLD_SIZE   = 110.0; // km: how far the big folds swing the curtain toward/away from us
-const float WIGGLE_SIZE = 50.0;  // km: total range of the smaller noise wiggles
-const float HALF_WIDTH  = 7.0;   // km: curtain thickness (Gaussian falloff)
-
-// Brightness of one curtain at ground position p = (x, z).
-// The curtain is a wavy line z = center(x); brightness falls off as a Gaussian
-// with distance from the line, so the curtain is a thin sheet a few km thick.
-float curtain(vec2 p, float zOffset, float seed)
+// ---------------------------------------------------------- curtain track
+// Distance (km) from the viewer to curtain number k in compass direction phi
+// (radians, 0 = straight ahead). Each curtain is farther out than the last,
+// and swings in and out with a slow sine "fold" plus noise wiggles.
+float trackDistance(float phi, float k)
 {
-  // Center line part 1: a big slow fold drifting with time (cheap: just a sine).
-  float fold = zOffset + FOLD_SIZE * sin(p.x * 0.006 + seed + 0.07 * time);
+  float base = 170.0 + 150.0 * k;
+  float folds = 0.28 * sin(2.6 * phi + 1.9 * k + 0.06 * SEED)
+              + 0.30 * (fbm(vec2(4.0 * phi + 11.0 * k, 0.05 * SEED)) - 0.5);
+  return base * (1.0 + folds);
+}
 
-  // Speed-up, in the spirit of the paper's distance-field skipping: the noise
-  // wiggles move the line at most WIGGLE_SIZE / 2 from the fold, and the sheet
-  // is ~0 beyond 3 half-widths. So if we're farther than that from the fold,
-  // no noise can bring the curtain here: skip all the expensive work.
-  if (abs(p.y - fold) > 0.5 * WIGGLE_SIZE + 3.0 * HALF_WIDTH)
-    return 0.0;
+// ------------------------------------------------------ altitude response
+// How brightly the curtain glows at altitude h (km), given where its bottom
+// edge is. The bottom edge is sharp (a quick ramp up) and is the brightest
+// part; above it there is a long, slow fade that reaches the red heights.
+float glowAtAltitude(float h, float bottom)
+{
+  float above = h - bottom;
+  float edge = smoothstep(-2.0, 3.0, above);
+  return edge * (0.7 * exp(-above / 70.0) + 0.9 * exp(-max(above, 0.0) / 8.0));
+}
 
-  // Center line part 2: noise wiggles on top of the fold.
-  float center = fold + WIGGLE_SIZE * (fbm(vec2(p.x * 0.008 + seed, 0.05 * time)) - 0.5);
-  float distanceToLine = p.y - center;
-  float sheet = exp(-distanceToLine * distanceToLine / (HALF_WIDTH * HALF_WIDTH));
+// Color by altitude. These follow what real aurorae look like: green from
+// oxygen low down, red from oxygen very high up, a pink/purple hint from
+// nitrogen right at the bottom edge.
+vec3 colorAtAltitude(float h, float bottom)
+{
+  const vec3 PINK  = vec3(0.85, 0.25, 0.65);
+  const vec3 GREEN = vec3(0.15, 1.0, 0.45);
+  const vec3 RED   = vec3(0.85, 0.1, 0.3);
+  vec3 color = mix(GREEN, RED, smoothstep(bottom + 45.0, bottom + 130.0, h));
+  return mix(PINK, color, 0.4 + 0.6 * smoothstep(bottom - 1.0, bottom + 4.0, h));
+}
 
-  // "Rays": fine vertical streaks along the curtain, flickering over time.
-  float rays = 0.35 + 0.65 * noise(vec2(p.x * 0.09 + seed, 0.8 * time));
+// ------------------------------------------------------------ one curtain
+// Light from curtain k along view direction w.
+//   phi       : compass direction of w
+//   tanElev   : tan(elevation angle) of w
+//   pathScale : extra path length from looking up at an angle, 1 / cos(elevation)
+vec3 curtainLight(float k, float phi, float tanElev, float pathScale)
+{
+  // Where (in km) the view ray hits this curtain's sheet.
+  float D = trackDistance(phi, k);
+  float h = D * tanElev; // altitude of the hit point
+
+  // Bottom edge height varies a little along the curtain.
+  float bottom = 95.0 + 8.0 * noise(vec2(1.5 * phi + 7.0 * k, 0.1 * SEED));
+  if (h < bottom - 2.0 || h > bottom + 250.0)
+    return vec3(0.0); // ray passes under or far above the glowing part
+
+  // Grazing factor. The track is r = D(phi); its slope is dD/dphi. The view ray
+  // runs straight out from the viewer (radially), and it crosses the sheet at
+  // an angle whose sine is D / sqrt(D^2 + D'^2). A thin sheet of thickness T
+  // is crossed over a length T / sin(angle), so edge-on folds get brighter.
+  const float EPS = 0.002;
+  float slope = (trackDistance(phi + EPS, k) - trackDistance(phi - EPS, k)) / (2.0 * EPS);
+  float grazing = min(sqrt(1.0 + (slope * slope) / (D * D)), 6.0);
+
+  // Streaks: thin vertical rays. Noise along the curtain's own length in km
+  // (phi * D), so streaks are the same physical width near and far.
+  float alongKm = phi * D;
+  float streaks = 0.25 + 0.75 * pow(noise(vec2(0.12 * alongKm + 31.0 * k, 0.5 * SEED)), 2.0);
+
+  // Faint bands across the streaks, so they aren't perfectly smooth top to bottom.
+  float ripple = 0.8 + 0.2 * sin(0.09 * h + 2.2 * SEED + 8.0 * noise(vec2(0.02 * alongKm, k)));
 
   // Patches: some stretches of the curtain are bright, some almost off.
-  float patches = smoothstep(0.35, 0.75, fbm(vec2(p.x * 0.003 + seed, 0.03 * time)));
+  float patches = smoothstep(0.32, 0.72, fbm(vec2(1.6 * phi + 5.0 * k, 0.04 * SEED)));
 
-  return sheet * rays * patches;
-}
+  // Farther curtains are a little dimmer.
+  float strength = 1.0 / (1.0 + 0.35 * k);
 
-// All curtains together. z is negative in front of the camera (it looks down -z).
-float footprint(vec2 p)
-{
-  return curtain(p, -200.0, 0.0)
-       + 0.8 * curtain(p, -380.0, 17.0)
-       + 0.6 * curtain(p, -600.0, 41.0);
-}
-
-// ------------------------------------------------- height profile + color
-// Vertical deposition profile: how much light each altitude gives off.
-// Electrons stop abruptly at the bottom of the curtain (sharp lower edge near
-// 100 km) and thin out gradually higher up (long exponential fade).
-float heightProfile(float h)
-{
-  return smoothstep(AURORA_BOTTOM, 105.0, h) * exp(-(h - 105.0) / 55.0);
-}
-
-// Emission color by altitude: atomic oxygen glows green at ~100-180 km and red
-// above ~200 km; nitrogen adds purple at the very bottom edge.
-vec3 auroraColor(float h)
-{
-  const vec3 PURPLE = vec3(0.55, 0.15, 0.75);
-  const vec3 GREEN  = vec3(0.15, 1.0, 0.45);
-  const vec3 RED    = vec3(0.9, 0.12, 0.25);
-  vec3 color = mix(GREEN, RED, smoothstep(160.0, 260.0, h));
-  return mix(PURPLE, color, smoothstep(92.0, 108.0, h));
+  return colorAtAltitude(h, bottom) * glowAtAltitude(h, bottom)
+       * streaks * ripple * patches * grazing * pathScale * strength;
 }
 
 // -------------------------------------------------------- sky and ground
@@ -118,19 +149,18 @@ vec3 nightSky(vec3 w)
   // Stars: split the sky into tiny cells and light up a few at random.
   vec2 cell = floor(vec2(atan(w.x, -w.z), asin(w.y)) * 300.0);
   float star = step(0.996, hash(cell));
-  float twinkle = 0.6 + 0.4 * sin(time * 3.0 + 50.0 * hash(cell + 7.0));
-  return sky + vec3(star * twinkle * 0.8);
+  return sky + vec3(star * (0.5 + 0.5 * hash(cell + 7.0)));
 }
 
 vec3 ground(vec3 w)
 {
-  // Dark snowy ground that faintly reflects the green glow near the horizon
   return mix(vec3(0.03, 0.06, 0.06), vec3(0.01, 0.015, 0.02), clamp(-w.y * 4.0, 0.0, 1.0));
 }
 
 void main()
 {
-  // 1. View direction w for this fragment (same pinhole camera as the rainbow).
+  // 1. View direction w for this fragment, from a pinhole camera looking down
+  // -z, rotated into world space.
   float tanHalfFov = tan(0.5 * fovY);
   vec3 dirCamera = normalize(vec3(ndc.x * tanHalfFov * aspect, ndc.y * tanHalfFov, -1.0));
   vec3 w = normalize((cameraRotation * vec4(dirCamera, 0.0)).xyz);
@@ -141,37 +171,27 @@ void main()
     return;
   }
 
-  // 2. March up through the aurora layer in equal altitude steps. For each
-  // altitude h, find where the view ray is at that height:
-  //   point = w * (h / w.y)   (the camera is at the origin, on the ground)
-  // and look up the footprint there. Using the same footprint at every
-  // altitude is what stretches it into vertical curtains.
-  float layerHeight = (AURORA_TOP - AURORA_BOTTOM) / float(NUM_LAYERS);
+  // 2. Describe w by compass direction and elevation.
+  float horizontal = max(length(w.xz), 1e-4);
+  float phi = atan(w.x, -w.z);           // 0 = straight ahead, +-PI = behind
+  float tanElev = w.y / horizontal;       // tan(elevation angle)
+  float pathScale = min(1.0 / horizontal, 4.0); // 1 / cos(elevation)
 
-  // Length of ray inside one layer: a ray close to the horizon travels much
-  // farther through each slice, so it collects more light (that's why real
-  // aurorae look brightest low in the sky). Clamped so it can't blow up.
-  float pathPerLayer = layerHeight / max(w.y, 0.08);
+  // The display covers the northern sky: fade it out toward the south (behind
+  // the starting view), which also hides the seam where phi wraps at +-PI.
+  float northern = smoothstep(2.7, 1.7, abs(phi));
 
-  // Shift the starting altitude by a random fraction of a layer per pixel. This
-  // trades visible banding between slices for fine noise, which the eye ignores.
-  float jitter = hash(ndc * 100.0 + fract(time));
-
+  // 3. Add up the light of all curtains (aurorae glow but don't block light).
   vec3 light = vec3(0.0);
-  for (int i = 0; i < NUM_LAYERS; i++)
-  {
-    float h = AURORA_BOTTOM + (float(i) + jitter) * layerHeight;
-    vec3 point = w * (h / w.y);
-    float density = footprint(point.xz);
-    // Emission only: add color * brightness * distance traveled in this slice
-    light += auroraColor(h) * heightProfile(h) * density * pathPerLayer;
-  }
+  for (int k = 0; k < NUM_CURTAINS; k++)
+    light += curtainLight(float(k), phi, tanElev, pathScale);
+  light *= northern;
 
-  // Fade out very far away (thick air near the horizon dims everything).
-  light *= smoothstep(0.0, 0.12, w.y);
+  // Thick air near the horizon dims everything.
+  light *= smoothstep(0.0, 0.1, w.y);
 
-  // 3. Add the aurora's light to the night sky. 1 - exp(-x) is a soft
-  // tone-map: linear for faint light, never brighter than 1 for bright light.
+  // 4. Soft tone map: 1 - exp(-x) is linear for faint light and never goes
+  // past 1 for bright light.
   vec3 color = nightSky(w) + (1.0 - exp(-light * exposure));
 
   c = vec4(color, 1.0);
