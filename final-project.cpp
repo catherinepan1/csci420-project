@@ -7,7 +7,10 @@
 #include "vao.h"
 
 #include <iostream>
+#include <sstream>
+#include <fstream>
 #include <cstring>
+#include <vector>
 
 #if defined(WIN32) || defined(_WIN32)
   #ifdef _DEBUG
@@ -24,6 +27,10 @@
 #endif
 
 using namespace std;
+
+/////////////////////////////////////////
+// Interaction state
+/////////////////////////////////////////
 
 int mousePos[2]; // x,y screen coordinates of the current mouse position
 
@@ -47,6 +54,10 @@ int windowWidth = 1280;
 int windowHeight = 720;
 char windowTitle[512] = "CSCI 420 Final Project";
 
+/////////////////////////////////////////
+// Program objects
+/////////////////////////////////////////
+
 // Variables to hold OpenGL handles for a pipeline program, VBO, and VAO
 struct Program {
   PipelineProgram* pipelineProgram;
@@ -63,14 +74,31 @@ struct Program {
 	vao->Bind();
 	glDrawArrays(GL_TRIANGLES, 0, vbo->GetNumVertices());
   }
-
 };
 Program cloudProgram;
 Program rainbowProgram;
 bool showingCloud = true; // true: show cloud, false: show rainbow
 
+// Texture-related information; maintain a global counter to ensure
+// different counters are bound to different slots
+struct Texture {
+  unsigned int handle;
+  unsigned int slot;
+  GLenum gl_slot;
+};
+unsigned int cur_texture_slot = 0;
+
+// Cloud program specific state
+float g = 0.80f;
+std::vector<Texture> cloudTextures;
+int* cloudTextureSlots = nullptr;
+
 // For transformations - may remove later if unused
 OpenGLMatrix matrix; 
+
+/////////////////////////////////////////
+// Interaction functions - taken from HW1
+/////////////////////////////////////////
 
 // Write a screenshot to the specified filename.
 void saveScreenshot(const char * filename)
@@ -237,8 +265,114 @@ void keyboardFunc(unsigned char key, int x, int y)
       // Take a screenshot.
       saveScreenshot("screenshot.jpg");
     break;
+
+    case '+':
+      g += 0.05f;
+      g = min(g, 1.0f);
+	  cout << "g = " << g << endl;
+    break;
+	case '-':
+	  g -= 0.05f;
+      g = max(g, -1.0f);
+      cout << "g = " << g << endl;
+	 break;
   }
 }
+
+/////////////////////////////////////////
+// Helper functions for texture
+/////////////////////////////////////////
+
+// Reads `size` bytes from the given texture file and puts it into a buffer
+unsigned char* readTextureFile(const char* texturePath, size_t size) {
+  unsigned char* pixels = new unsigned char[size];
+  std::ifstream f(texturePath, std::ios::binary);
+  f.read(reinterpret_cast<char*>(pixels), size);
+  f.close();
+  std::cout << "Successfully read 3D texture file " << texturePath << "\n";
+  return pixels;
+}
+
+// Helper to assign a new texture to a slot by checking if there's a slot available, and if so,
+// assigning it and updating the global variaable accordingly; returns true on success, false otherwise
+bool assignNewTextureToSlot(Texture& t) {
+  // Check that we're under the maximum for the number of fragment shader textures
+  int maxFragmentSlots;
+  glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &maxFragmentSlots);
+  if (cur_texture_slot > maxFragmentSlots) {
+    return false;
+  }
+
+  // Update t's state to be the current slot, then update the global slot
+  t.gl_slot = GL_TEXTURE0 + cur_texture_slot;
+  t.slot = cur_texture_slot;
+  cur_texture_slot++;
+  return true;
+}
+
+// Reads a given texture file and initializes a 3D texture; assumes t is pretty much uninitialized and will give it
+// the texture handle and bind it to a given texture slot
+void initTexture3D(const char* texturePath, unsigned int width, unsigned int height, unsigned int depth, Texture& t) {
+  // Assign t to a particular slot
+  bool couldAssign = assignNewTextureToSlot(t);
+  if (!couldAssign) {
+    std::cout << "Not enough texture slots to assign new texture\n";
+    return;
+  }
+  else {
+    std::cout << "Assigned texture " << texturePath << " to slot " << t.slot << "\n";
+  }
+
+  // Assumes the data stored at texturePath is a bunch of bytes that can be loaded in directly as an array
+  size_t num_pixels = width * height * depth;
+  unsigned char* pixels = readTextureFile(texturePath, num_pixels);
+
+  // Bind and initialize the texture
+  // See https://registry.khronos.org/OpenGL-Refpages/gl4/html/glTexImage3D.xhtml
+  // Since the format is GL_RED, interpret each element as an individual red component, converted to floating point
+  // Note: texture's (0, 0) begins at the bottom left corner, moves left -> right first, then bottom -> up
+  glGenTextures(1, &t.handle);
+  glActiveTexture(t.gl_slot);
+  glBindTexture(GL_TEXTURE_3D, t.handle);
+  glTexImage3D(GL_TEXTURE_3D, 0, GL_RED, width, height, depth, 0, GL_RED, GL_UNSIGNED_BYTE, pixels);
+
+  // Set the texture parameters - note: do not use GL_LINEAR_MIPMAP_LINEAR on these filters
+  // to avoid random pixels showing up where they shouldn't in the shader (as they are interpolated 
+  // from the lower resolution mipmap)
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+  glTexParameteri(GL_TEXTURE_3D, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+
+  // Free pixels as they're no longer needed
+  delete pixels;
+}
+
+// Reads in a texture file (each line is <texture> <width> <height> <depth> in that order)
+// and initializes all textures, adding them to the given array of textures
+void parseTextureFile(const char* textureFile, std::vector<Texture>& textures) {
+  std::ifstream f(textureFile);
+  std::stringstream line_ss;
+  std::string line;
+  while (std::getline(f, line)) {
+    // Retrieve relevant info from the line
+    line_ss.str(line);
+    line_ss.clear();
+    std::string fileName;
+    int width, height, depth;
+    line_ss >> fileName >> width >> height >> depth;
+
+    // Initialize the texture and add it to the array
+    Texture t;
+    initTexture3D(fileName.data(), width, height, depth, t);
+    textures.emplace_back(t);
+  } 
+}
+
+/////////////////////////////////////////
+// Main rendering functions
+/////////////////////////////////////////
 
 void displayFunc()
 {
@@ -280,6 +414,25 @@ void displayFunc()
 
   // The shader must be active before setting its uniforms.
   program->pipelineProgram->Bind();
+  
+  // Pass resolution in (for fragment shader)
+  int resolution[] = { windowWidth, windowHeight };
+  program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
+  
+  // Pass in extra information for the cloud program
+  if (showingCloud) {
+    // Load volume textures (passing in the slots that they're bound to)
+    program->pipelineProgram->SetUniformVariable1iv("cloud_textures", cloudTextures.size(), cloudTextureSlots);
+
+    // Pass in additional parameters (e.g. Henyey-Greenstein parameter for clouds)
+	program->pipelineProgram->SetUniformVariablef("g", g);
+	float light_dir[] = { 
+      float(mousePos[0]) / float(windowWidth) - 0.5f, 
+      -float(mousePos[1]) / float(windowHeight) + 0.5f, 
+      -1.0f 
+    };
+    program->pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
+  }
 
   // Send the window resolution to the rainbow shader.
   if (!showingCloud)
@@ -329,6 +482,13 @@ void initScene(int argc, char *argv[])
   // Enable z-buffering (i.e., hidden surface removal using the z-buffer algorithm).
   glEnable(GL_DEPTH_TEST);
 
+  // Initialize the cloud textures and construct array of slots to use when rendering
+  parseTextureFile(argv[1], cloudTextures);
+  cloudTextureSlots = new int[cloudTextures.size()];
+  for (size_t i = 0; i < cloudTextures.size(); i++) {
+    cloudTextureSlots[i] = cloudTextures[i].slot;
+  }
+
   // Create the two programs
   initProgram("cloudVertexShader.glsl", "cloudFragmentShader.glsl", cloudProgram);
   initProgram("rainbowVertexShader.glsl", "rainbowFragmentShader.glsl", rainbowProgram);
@@ -339,6 +499,13 @@ void initScene(int argc, char *argv[])
 
 int main(int argc, char *argv[])
 {
+  // Argument check
+  if (argc < 2) {
+    std::cout << "Not enough arguments; usage:\n";
+    std::cout << "./final-project <texture-file-path>\n";
+    exit(1);
+  }
+
   cout << "Initializing GLUT..." << endl;
   glutInit(&argc,argv);
 
@@ -396,5 +563,10 @@ int main(int argc, char *argv[])
 
   // Sink forever into the GLUT loop.
   glutMainLoop();
+
+  // Technically would need to deallocate the cloud textures once done
+  if (cloudTextureSlots) {
+    delete [] cloudTextureSlots;
+  }
 }
 

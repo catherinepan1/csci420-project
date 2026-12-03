@@ -29,8 +29,9 @@ ifeq ($(UNAME_S),Linux)
   LDFLAGS=
 else
   PLATFORM=Mac OS
-  INCLUDE=-I../external/glm/ -I$(LIB_CODE_BASE) -I../external/imageIO -I../external/jpeg-9a-mac/include
-  LIB=-framework OpenGL -framework GLUT ../external/jpeg-9a-mac/lib/libjpeg.a -lstdc++
+  JPEG_PREFIX=$(shell brew --prefix jpeg-turbo)
+  INCLUDE=-I../external/glm/ -I$(LIB_CODE_BASE) -I../external/imageIO -I$(JPEG_PREFIX)/include
+  LIB=-framework OpenGL -framework GLUT -L$(JPEG_PREFIX)/lib -ljpeg -lstdc++
   CXXFLAGS+= -Wno-deprecated-declarations
   LDFLAGS=-Wl,-w
 endif
