@@ -409,9 +409,12 @@ void displayFunc()
   //pipelineProgram->SetUniformVariableMatrix4fv("modelViewMatrix", GL_FALSE, modelViewMatrix);
   //pipelineProgram->SetUniformVariableMatrix4fv("projectionMatrix", GL_FALSE, projectionMatrix);
 
-  // Get current program
+  // Choose either the cloud shader or rainbow shader.
   Program* program = showingCloud ? &cloudProgram : &rainbowProgram;
 
+  // The shader must be active before setting its uniforms.
+  program->pipelineProgram->Bind();
+  
   // Pass resolution in (for fragment shader)
   int resolution[] = { windowWidth, windowHeight };
   program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
@@ -431,7 +434,16 @@ void displayFunc()
     program->pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
   }
 
-  // Render everything
+  // Send the window resolution to the rainbow shader.
+  if (!showingCloud)
+  {
+      GLint resolutionLocation =
+          program->pipelineProgram->GetUniformVariableHandle("resolution");
+
+      glUniform2i(resolutionLocation, windowWidth, windowHeight);
+  }
+
+  // Render everything.
   program->Render();
 
   // Swap the double-buffers.
