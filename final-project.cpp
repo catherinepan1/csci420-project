@@ -34,21 +34,6 @@ using namespace std;
 
 int mousePos[2]; // x,y screen coordinates of the current mouse position
 
-int leftMouseButton = 0; // 1 if pressed, 0 if not 
-int middleMouseButton = 0; // 1 if pressed, 0 if not
-int rightMouseButton = 0; // 1 if pressed, 0 if not
-
-typedef enum { ROTATE, TRANSLATE, SCALE } CONTROL_STATE;
-CONTROL_STATE controlState = ROTATE;
-
-// Transformations of the terrain.
-float terrainRotate[3] = { 0.0f, 0.0f, 0.0f }; 
-// terrainRotate[0] gives the rotation around x-axis (in degrees)
-// terrainRotate[1] gives the rotation around y-axis (in degrees)
-// terrainRotate[2] gives the rotation around z-axis (in degrees)
-float terrainTranslate[3] = { 0.0f, 0.0f, 0.0f };
-float terrainScale[3] = { 1.0f, 1.0f, 1.0f };
-
 // Width and height of the OpenGL window, in pixels.
 int windowWidth = 1280;
 int windowHeight = 720;
@@ -98,8 +83,6 @@ float cameraFovY = 70.0f; // vertical field of view
 float cameraPitch = 20.0f; // how far the camera looks up; up/down arrow keys change it
 float cameraYaw = 0.0f; // how far the camera turns left; left/right arrow keys change it
 float auroraExposure = 0.8f; // overall brightness; '+' and '-' change it
-
-// For transformations - may remove later if unused
 OpenGLMatrix matrix; 
 
 /////////////////////////////////////////
@@ -133,123 +116,11 @@ void idleFunc()
 void reshapeFunc(int w, int h)
 {
   glViewport(0, 0, w, h);
-
-  // When the window has been resized, we need to re-set our projection matrix.
-  matrix.SetMatrixMode(OpenGLMatrix::Projection);
-  matrix.LoadIdentity();
-  // You need to be careful about setting the zNear and zFar. 
-  // Anything closer than zNear, or further than zFar, will be culled.
-  const float zNear = 0.1f;
-  const float zFar = 10000.0f;
-  const float humanFieldOfView = 60.0f;
-  matrix.Perspective(humanFieldOfView, 1.0f * w / h, zNear, zFar);
-}
-
-void mouseMotionDragFunc(int x, int y)
-{
-  // Mouse has moved, and one of the mouse buttons is pressed (dragging).
-
-  // the change in mouse position since the last invocation of this function
-  int mousePosDelta[2] = { x - mousePos[0], y - mousePos[1] };
-
-  switch (controlState)
-  {
-    // translate the terrain
-    case TRANSLATE:
-      if (leftMouseButton)
-      {
-        // control x,y translation via the left mouse button
-        terrainTranslate[0] += mousePosDelta[0] * 0.01f;
-        terrainTranslate[1] -= mousePosDelta[1] * 0.01f;
-      }
-      if (middleMouseButton)
-      {
-        // control z translation via the middle mouse button
-        terrainTranslate[2] += mousePosDelta[1] * 0.01f;
-      }
-      break;
-
-    // rotate the terrain
-    case ROTATE:
-      if (leftMouseButton)
-      {
-        // control x,y rotation via the left mouse button
-        terrainRotate[0] += mousePosDelta[1];
-        terrainRotate[1] += mousePosDelta[0];
-      }
-      if (middleMouseButton)
-      {
-        // control z rotation via the middle mouse button
-        terrainRotate[2] += mousePosDelta[1];
-      }
-      break;
-
-    // scale the terrain
-    case SCALE:
-      if (leftMouseButton)
-      {
-        // control x,y scaling via the left mouse button
-        terrainScale[0] *= 1.0f + mousePosDelta[0] * 0.01f;
-        terrainScale[1] *= 1.0f - mousePosDelta[1] * 0.01f;
-      }
-      if (middleMouseButton)
-      {
-        // control z scaling via the middle mouse button
-        terrainScale[2] *= 1.0f - mousePosDelta[1] * 0.01f;
-      }
-      break;
-  }
-
-  // store the new mouse position
-  mousePos[0] = x;
-  mousePos[1] = y;
 }
 
 void mouseMotionFunc(int x, int y)
 {
   // Mouse has moved.
-  // Store the new mouse position.
-  mousePos[0] = x;
-  mousePos[1] = y;
-}
-
-void mouseButtonFunc(int button, int state, int x, int y)
-{
-  // A mouse button has has been pressed or depressed.
-
-  // Keep track of the mouse button state, in leftMouseButton, middleMouseButton, rightMouseButton variables.
-  switch (button)
-  {
-    case GLUT_LEFT_BUTTON:
-      leftMouseButton = (state == GLUT_DOWN);
-    break;
-
-    case GLUT_MIDDLE_BUTTON:
-      middleMouseButton = (state == GLUT_DOWN);
-    break;
-
-    case GLUT_RIGHT_BUTTON:
-      rightMouseButton = (state == GLUT_DOWN);
-    break;
-  }
-
-  // Keep track of whether CTRL and SHIFT keys are pressed.
-  switch (glutGetModifiers())
-  {
-    case GLUT_ACTIVE_CTRL:
-      controlState = TRANSLATE;
-    break;
-
-    case GLUT_ACTIVE_SHIFT:
-      controlState = SCALE;
-    break;
-
-    // If CTRL and SHIFT are not pressed, we are in rotate mode.
-    default:
-      controlState = ROTATE;
-    break;
-  }
-
   // Store the new mouse position.
   mousePos[0] = x;
   mousePos[1] = y;
@@ -414,11 +285,30 @@ void parseTextureFile(const char* textureFile, std::vector<Texture>& textures) {
 }
 
 /////////////////////////////////////////
-// Main rendering functions
+// Helper rendering functions
 /////////////////////////////////////////
 
-// Upload the shader's uniforms. The program must be bound first,
-// because glUniform* always writes to the currently bound program.
+// Upload the cloud program uniforms
+void setCloudUniforms(Program& cloudProgram)
+{
+  // Pass resolution in (for fragment shader)
+  int resolution[] = { windowWidth, windowHeight };
+  cloudProgram.pipelineProgram->SetUniformVariable2iv("resolution", resolution);
+
+  // Load volume textures (passing in the slots that they're bound to)
+  cloudProgram.pipelineProgram->SetUniformVariable1iv("cloud_textures", cloudTextures.size(), cloudTextureSlots);
+
+  // Pass in additional parameters (e.g. Henyey-Greenstein parameter for clouds)
+  cloudProgram.pipelineProgram->SetUniformVariablef("g", g);
+  float light_dir[] = {
+    float(mousePos[0]) / float(windowWidth) - 0.5f,
+    -float(mousePos[1]) / float(windowHeight) + 0.5f,
+    -1.0f
+  };
+  cloudProgram.pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
+}
+
+// Upload the aurora program uniforms
 void setAuroraUniforms(Program& auroraProgram)
 {
   const float degreesToRadians = 3.14159265f / 180.0f;
@@ -441,6 +331,10 @@ void setAuroraUniforms(Program& auroraProgram)
   auroraProgram.pipelineProgram->SetUniformVariablef("exposure", auroraExposure);
 }
 
+/////////////////////////////////////////
+// Main rendering functions
+/////////////////////////////////////////
+
 void displayFunc()
 {
   // This function performs the actual rendering.
@@ -457,21 +351,7 @@ void displayFunc()
   // Pass in extra information for the cloud program
   if (programIndex == 0)
   {
-    // Pass resolution in (for fragment shader)
-    int resolution[] = { windowWidth, windowHeight };
-    program->pipelineProgram->SetUniformVariable2iv("resolution", resolution);
-
-    // Load volume textures (passing in the slots that they're bound to)
-    program->pipelineProgram->SetUniformVariable1iv("cloud_textures", cloudTextures.size(), cloudTextureSlots);
-
-    // Pass in additional parameters (e.g. Henyey-Greenstein parameter for clouds)
-	program->pipelineProgram->SetUniformVariablef("g", g);
-	float light_dir[] = { 
-      float(mousePos[0]) / float(windowWidth) - 0.5f, 
-      -float(mousePos[1]) / float(windowHeight) + 0.5f, 
-      -1.0f 
-    };
-    program->pipelineProgram->SetUniformVariable3fv("light_direction", light_dir);
+    setCloudUniforms(*program);
   }
 
   // Send the window resolution to the rainbow shader.
@@ -581,12 +461,8 @@ int main(int argc, char *argv[])
   glutDisplayFunc(displayFunc);
   // Perform animation inside idleFunc.
   glutIdleFunc(idleFunc);
-  // callback for mouse drags
-  glutMotionFunc(mouseMotionDragFunc);
   // callback for idle mouse movement
   glutPassiveMotionFunc(mouseMotionFunc);
-  // callback for mouse button changes
-  glutMouseFunc(mouseButtonFunc);
   // callback for resizing the window
   glutReshapeFunc(reshapeFunc);
   // callback for pressing the keys on the keyboard

@@ -1,5 +1,6 @@
 Bin/
 .vs
+*.o
 # Mac build outputs of the aurora program (each computer builds its own)
 /aurora
 /aurora.o
