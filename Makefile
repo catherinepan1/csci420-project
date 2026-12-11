@@ -44,13 +44,6 @@ $(TARGET): $(CXX_OBJ)
 $(FINAL-PROJECT_OBJ):%.o: %.cpp $(HEADER)
 	$(CXX) -c $(CXXFLAGS) $(OPT) $(INCLUDE) $< -o $@
 
-# Standalone aurora program (separate from final-project): "make aurora", then "./aurora"
-aurora: aurora.o $(LIB_CODE_OBJ) $(IMAGE_LIB_OBJ)
-	$(CXX) $(LDFLAGS) $^ $(OPT) $(LIB) -o $@
-
-aurora.o: aurora.cpp $(HEADER)
-	$(CXX) -c $(CXXFLAGS) $(OPT) $(INCLUDE) $< -o $@
-
 $(LIB_CODE_OBJ):%.o: $(LIB_CODE_BASE)/%.cpp $(LIB_CODE_HEADER)
 	$(CXX) -c $(CXXFLAGS) $(OPT) $(INCLUDE) $< -o $@
 
