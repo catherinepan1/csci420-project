@@ -37,6 +37,17 @@ float hash(vec2 p)
   return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
 }
 
+// Two random numbers in [0, 1) from a 2D point, without sin(). Used for the
+// stars: the sin()-based hash above loses precision for large inputs on the
+// GPU, so neighboring star cells got related values. (This is the common
+// "hash without sine" construction by Dave Hoskins.)
+vec2 starHash(vec2 p)
+{
+  vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  q += dot(q, q.yzx + 33.33);
+  return fract((q.xx + q.yz) * q.zy);
+}
+
 // Smooth value noise: random values on a grid, blended with a smooth curve.
 float noise(vec2 p)
 {
@@ -146,10 +157,21 @@ vec3 nightSky(vec3 w)
   vec3 zenith  = vec3(0.005, 0.008, 0.025);
   vec3 sky = mix(horizon, zenith, sqrt(clamp(w.y, 0.0, 1.0)));
 
-  // Stars: split the sky into tiny cells and light up a few at random.
-  vec2 cell = floor(vec2(atan(w.x, -w.z), asin(w.y)) * 300.0);
-  float star = step(0.996, hash(cell));
-  return sky + vec3(star * (0.5 + 0.5 * hash(cell + 7.0)));
+  // Stars: split the sky (by compass direction and elevation) into cells,
+  // put at most one star in each cell, at a random spot inside it, and draw
+  // it as a small round dot. One star per cell keeps stars from clumping into
+  // pairs, which happened when each lit cell was itself the star.
+  vec2 grid = vec2(atan(w.x, -w.z), asin(w.y)) * 60.0;
+  vec2 cell = floor(grid);
+  vec2 random1 = starHash(cell);          // x: is there a star? y: how bright
+  vec2 random2 = starHash(cell + 17.0);   // where in the cell the star sits
+  vec2 center = 0.15 + 0.7 * random2;     // keep away from cell edges
+  // Distance to the star center. Compass cells get narrower higher up
+  // (by cos(elevation)), so scale x to keep the dots round on screen.
+  vec2 offset = (fract(grid) - center) * vec2(length(w.xz), 1.0);
+  float roundDot = smoothstep(0.11, 0.03, length(offset));
+  float star = step(0.9, random1.x) * roundDot * (0.4 + 0.6 * random1.y);
+  return sky + vec3(star);
 }
 
 vec3 ground(vec3 w)
