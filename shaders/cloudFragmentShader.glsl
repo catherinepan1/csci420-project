@@ -296,7 +296,7 @@ vec3 march_camera_ray(Ray ray, float start_t, float end_t, vec3 background_color
 
 	  // Raymarch towards light to compute light contribution
 	  float light_density = march_all_light_rays(Ray(pos, light_dir));
-	  float light_attenuation = beers(light_density, STEP_SIZE, extinction_coefficient);
+	  float light_attenuation = beers(LIGHT_STEP_SIZE, light_density, extinction_coefficient);
 
 	  // Get probability of scattering towards camera (phase function + scattering coefficient)
 	  float cos_theta = dot(ray.dir, light_dir);
